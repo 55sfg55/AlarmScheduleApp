@@ -113,7 +113,14 @@ export async function triggerAlarm(alarmId, options = {}) {
   if (container._cleanup) container._cleanup();
   container.innerHTML = '';
 
-  options.setView?.('app');
+  if (options.setView) {
+    options.setView('app');
+  } else {
+    document.getElementById('editorView')?.classList.remove('active');
+    document.getElementById('appView')?.classList.add('active');
+    const viewSwitchBtn = document.getElementById('viewSwitchBtn');
+    if (viewSwitchBtn) viewSwitchBtn.textContent = 'Editor';
+  }
 
   const win = window.__TAURI__.window.getCurrentWindow();
   await win.maximize();
