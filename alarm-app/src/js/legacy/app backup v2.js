@@ -8,6 +8,23 @@ import {
 } from './alarmStore.js';
 import { addLog, formatTime, exportLogs, isTimeBlocked, timeToMinutes  } from './utils.js';
 import { loadScreen, renderScreen, getAvailableScreenIds } from './screenLoader.js';
+import {
+  soundCopyPromises,
+  waitForUserGestureToUnlockAudio,
+  saveSoundBlob,
+  loadSoundBlob,
+  deleteSoundBlob,
+  persistFileToDisk,
+  copyFilePathToDisk,
+  deleteCopiedFile,
+  stopAlarmSound,
+  playAlarmSound,
+  ensureAlarmSoundPersistent,
+  getCurrentAudio
+} from './soundManager.js';
+import { renderEditor as renderAlarmEditor, saveCurrentAlarm as saveAlarmEditorValues } from './alarmEditor.js';
+import { scheduledTimes as schedulerTimes, alarmTimers as schedulerAlarmTimers, rescheduleAllAlarms as schedulerReschedule } from './alarmScheduler.js';
+import { renderAlarmList as renderAlarmListView } from './alarmListView.js';
 
 const { getCurrentWindow } = window.__TAURI__.window;
 
@@ -20,238 +37,8 @@ let activeAlarmId = null;
 let suppressIdleScreen = false;
 let activeOverlayCleanup = null;
 let alarmTimers = [];
-const soundCopyPromises = {}; // pending disk-copy promises keyed by alarm id
 
-// ── Sound management ─
-let currentAudio = null;
-let fallbackOscillator = null;
-let fallbackAudioCtx = null;
-let audioContextUnlocked = localStorage.getItem('audioUnlocked') === '1';
-
-function waitForUserGestureToUnlockAudio() {
-  if (audioContextUnlocked) return;
-  const handler = async () => {
-    try {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      await ctx.resume();
-      await ctx.close();
-      localStorage.setItem('audioUnlocked', '1');
-      audioContextUnlocked = true;
-      console.debug('[audio] Audio unlocked via user gesture');
-    } catch (e) {
-      console.warn('[audio] unlock attempt failed', e);
-    }
-  };
-  document.addEventListener('click', handler, { once: true });
-  console.debug('[audio] Waiting for user gesture to enable audio (click anywhere)');
-}
-
-// IndexedDB for storing sound blobs (only as ultimate fallback)
-function openSoundDB() {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open('AlarmAppSounds', 1);
-    req.onupgradeneeded = () => req.result.createObjectStore('sounds');
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-async function saveSoundBlob(alarmId, file) {
-  try {
-    const db = await openSoundDB();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction('sounds', 'readwrite');
-      tx.objectStore('sounds').put(file, alarmId);
-      tx.oncomplete = () => { db.close(); resolve(); };
-      tx.onerror = () => { db.close(); reject(tx.error); };
-    });
-  } catch (e) { console.warn('saveSoundBlob failed', e); }
-}
-
-async function loadSoundBlob(alarmId) {
-  try {
-    const db = await openSoundDB();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction('sounds', 'readonly');
-      const req = tx.objectStore('sounds').get(alarmId);
-      req.onsuccess = () => { db.close(); resolve(req.result); };
-      req.onerror = () => { db.close(); reject(req.error); };
-    });
-  } catch (e) { console.warn('loadSoundBlob failed', e); return null; }
-}
-
-async function deleteSoundBlob(alarmId) {
-  try {
-    const db = await openSoundDB();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction('sounds', 'readwrite');
-      tx.objectStore('sounds').delete(alarmId);
-      tx.oncomplete = () => { db.close(); resolve(); };
-      tx.onerror = () => { db.close(); reject(tx.error); };
-    });
-  } catch (e) { console.warn('deleteSoundBlob failed', e); }
-}
-
-// ── Helper: sanitize filename ──
-function sanitizeFileName(name) {
-  return (name || '').toString().split(/[/\\]/).pop().replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^_+|_+$/g, '') || `sound_${Date.now()}`;
-}
-
-// ── File persistence via custom Tauri commands ──
-async function persistFileToDisk(alarmId, file, fileName) {
-  console.group('[persistFileToDisk]');
-  console.log('Input:', { alarmId, fileName, fileType: file?.type, fileSize: file?.size });
-  try {
-    const arrayBuf = await file.arrayBuffer();
-    const rawBytes = new Uint8Array(arrayBuf);
-    console.log('Read', rawBytes.length, 'bytes');
-    const data = Array.from(rawBytes); // Tauri command expects Vec<u8>
-    const fname = sanitizeFileName(fileName || file.name || `sound_${Date.now()}`);
-    console.log('Invoking save_sound_file with:', { alarmId, fileName: fname, dataLen: data.length });
-    const savedPath = await window.__TAURI__.core.invoke('save_sound_file', {
-      alarmId,
-      fileName: fname,
-      data,
-    });
-    console.log('✅ saved to', savedPath);
-    console.groupEnd();
-    return savedPath;
-  } catch (err) {
-    console.error('❌ Failed:', err);
-    console.groupEnd();
-    return null;
-  }
-}
-
-async function copyFilePathToDisk(alarmId, sourcePath, fileName) {
-  console.group('[copyFilePathToDisk]');
-  console.log('Input:', { alarmId, sourcePath, fileName });
-  const fname = sanitizeFileName(fileName || sourcePath.split(/[\\/]/).pop() || `sound_${Date.now()}`);
-  try {
-    const savedPath = await window.__TAURI__.core.invoke('copy_file_to_app_dir', {
-      alarmId,
-      sourcePath,
-      destName: fname,
-    });
-    console.log('✅ copied to', savedPath);
-    console.groupEnd();
-    return savedPath;
-  } catch (err) {
-    console.error('❌ Failed:', err);
-    console.groupEnd();
-    return null;
-  }
-}
-
-async function deleteCopiedFile(alarmId, fileName) {
-  const alarm = getAlarmById(alarmId);
-  if (!alarm || !alarm.soundPath) return;
-  console.debug(`[deleteCopiedFile] Deleting ${alarm.soundPath}`);
-  try {
-    await window.__TAURI__.core.invoke('delete_sound_file', { path: alarm.soundPath });
-    console.debug('Deleted successfully');
-  } catch (err) { /* ignore */ }
-}
-
-// ── Play alarm sound ──
-async function playAlarmSound(alarm) {
-  console.group('[playAlarmSound]');
-  stopAlarmSound();
-  if (!alarm.soundPath) {
-    console.warn('No soundPath defined, falling back to beep');
-    playFallbackBeep();
-    console.groupEnd();
-    return;
-  }
-  console.log('Attempting to play:', alarm.soundPath);
-  // Verify file existence
-  try {
-    const exists = await window.__TAURI__.core.invoke('file_exists', { path: alarm.soundPath });
-    if (!exists) {
-      console.error('File does NOT exist on disk!');
-      playFallbackBeep();
-      console.groupEnd();
-      return;
-    }
-    console.log('File exists.');
-  } catch (e) {
-    console.warn('file_exists check failed, trying to play anyway:', e);
-  }
-
-  const src = window.__TAURI__.core.convertFileSrc(alarm.soundPath);
-  console.log('Converted source URL:', src);
-  const audio = new Audio(src);
-  audio.loop = true;
-  try {
-    await audio.play();
-    currentAudio = audio;
-    console.log('✅ Playing sound');
-  } catch (e) {
-    console.error('❌ Playback error:', e);
-    playFallbackBeep();
-  }
-  console.groupEnd();
-}
-
-// ── Ensure the alarm has a persistent file on disk ──
-async function ensureAlarmSoundPersistent(alarm) {
-  if (!alarm) return null;
-  if (soundCopyPromises[alarm.id]) {
-    console.debug('[ensureAlarmSoundPersistent] Waiting for pending copy…');
-    await soundCopyPromises[alarm.id];
-  }
-  if (alarm.soundPath) {
-    // Quick check if it still exists
-    try {
-      const exists = await window.__TAURI__.core.invoke('file_exists', { path: alarm.soundPath });
-      if (exists) return alarm.soundPath;
-    } catch (e) {}
-  }
-  console.debug('[ensureAlarmSoundPersistent] No valid disk path, attempting recovery…');
-  // Try to recover from IndexedDB as last resort
-  try {
-    const blob = await loadSoundBlob(alarm.id);
-    if (blob) {
-      console.log('Found blob in IndexedDB, re-persisting to disk');
-      const dest = await persistFileToDisk(alarm.id, blob, alarm.soundFileName || 'recovered');
-      if (dest) {
-        alarm.soundPath = dest;
-        saveAlarms();
-        return dest;
-      }
-    }
-  } catch (e) { console.warn('Recovery from IndexedDB failed', e); }
-  return null;
-}
-
-function stopAlarmSound() {
-  if (currentAudio) {
-    currentAudio.pause();
-    currentAudio.currentTime = 0;
-    currentAudio = null;
-  }
-  if (fallbackOscillator) {
-    try { fallbackOscillator.stop(); } catch(e) {}
-    fallbackOscillator = null;
-  }
-  if (fallbackAudioCtx) {
-    fallbackAudioCtx.close();
-    fallbackAudioCtx = null;
-  }
-}
-
-function playFallbackBeep() {
-  try {
-    fallbackAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    const osc = fallbackAudioCtx.createOscillator();
-    osc.type = 'square';
-    osc.frequency.setValueAtTime(800, fallbackAudioCtx.currentTime);
-    osc.connect(fallbackAudioCtx.destination);
-    osc.start();
-    osc.stop(fallbackAudioCtx.currentTime + 1);
-    fallbackOscillator = osc;
-  } catch(e) { console.warn('Beep failed', e); }
-}
+// ── Sound management is implemented in soundManager.js ──
 
 // ── DOM refs ──
 const alarmListEl       = document.getElementById('alarmList');
@@ -297,79 +84,31 @@ function setView(viewName) {
 
 // ── Render alarm list ──
 function renderAlarmList() {
-  if (!alarmListEl) return;
-  alarmListEl.innerHTML = alarms.map(a => {
-    const primaryScreen = getCurrentScreenId(a, 'primary');
-    let timeDisplay;
-    if (a.triggerType === 'specific') {
-      timeDisplay = formatTime(a.time, timeFormat24h);
-    } else if (a.triggerType === 'after-event') {
-      const sourceAlarm = a.afterEventSource ? getAlarmById(a.afterEventSource.replace('button-click:', '')) : null;
-      const sourceLabel = sourceAlarm?.label || a.afterEventSource || '?';
-      timeDisplay = `⛓ Chained after ${sourceLabel} (${a.afterEventDelay || 1} min)`;
-    } else if (a.triggerType === 'between') {
-      const src = getAlarmById(a.sourceId)?.label || a.sourceId || '?';
-      const tgt = getAlarmById(a.targetId)?.label || a.targetId || '?';
-      timeDisplay = `🔄 In between: ${src} → ${tgt}`;
-    } else if (a.triggerType === 'blocking') {
-      timeDisplay = `🌙 Silent hours ${formatTime(a.blockStartTime, timeFormat24h)} – ${formatTime(a.blockEndTime, timeFormat24h)}`;
-    } else {
-      timeDisplay = 'Unknown trigger type';
-    }
-    const isScheduled = alarmTimers.some(t => t.alarmId === a.id);
-    return `
-      <div class="alarm-item ${a.id === selectedAlarmId ? 'selected' : ''}" data-id="${a.id}">
-        <div class="time">${timeDisplay} ${isScheduled ? '🔔' : ''}</div>
-        <div style="font-weight:600;font-size:0.85rem;">${a.label || 'Unnamed'}</div>
-        <div class="meta">
-          <span class="badge">${primaryScreen}</span>
-          ${a.triggerType === 'after-event' ? '<span class="badge chain">chain</span>' : ''}
-          ${!a.enabled ? '<span class="badge disabled">off</span>' : ''}
-        </div>
-      </div>`;
-  }).join('');
-  alarmListEl.querySelectorAll('.alarm-item').forEach(el => {
-    el.addEventListener('click', () => selectAlarm(el.dataset.id));
-  });
+  renderAlarmListView(alarmListEl, alarmTimers, selectAlarm);
 }
 
 function selectAlarm(id) {
   setSelectedAlarmId(id);
   renderAlarmList();
-  renderEditor();
+  legacyRenderEditor();
   updatePreview();
 }
 
+function renderAlarmEditorWrapper() {
+  renderAlarmEditor({
+    editorPanel: editorPanelEl,
+    soundFileInput,
+    renderAlarmList,
+    updatePreview,
+    rescheduleAllAlarms: schedulerReschedule,
+    triggerAlarm
+  });
+}
+
 // ── Scheduling logic ──
-async function clearAllTimers() {
-  await alarmTimers.forEach(t => clearTimeout(t.timeoutId));
-  for (const t of alarmTimers) {
-    try {
-      await window.__TAURI__.core.invoke('cancel_alarm', { alarmId: t.alarmId });
-    } catch (e) {
-      // Ignore errors (alarm might already be gone)
-    }
-  }
-  // 2. Reset the local tracker
-  alarmTimers = [];
-}
-
-async function scheduleAlarm(alarm) {
-  if (!alarm.enabled || alarm.triggerType !== 'specific' || !alarm.time) return;
-  try {
-    await window.__TAURI__.core.invoke('schedule_alarm', {
-      alarmId: alarm.id,
-      time: alarm.time,
-      label: alarm.label || 'Alarm',
-      sound: alarm.soundFileName || '',
-    });
-  } catch (e) { console.error('schedule_alarm invoke failed:', e); }
-  alarmTimers.push({ alarmId: alarm.id });
-}
-
-async function cancelAlarm(alarmId) {
-  try { await window.__TAURI__.core.invoke('cancel_alarm', { alarmId }); } catch (e) {}
-  alarmTimers = alarmTimers.filter(t => t.alarmId !== alarmId);
+async function rescheduleAllAlarms() {
+  await schedulerReschedule();
+  renderAlarmList();
 }
 
 // Listen for alarm-triggered
@@ -381,7 +120,7 @@ window.__TAURI__.event.listen('alarm-triggered', (event) => {
 
 
 async function rescheduleAllAlarms() {
-  await clearAllTimers();
+  await legacyClearAllTimers();
   alarms.filter(a => a.triggerType === 'specific').forEach(scheduleAlarm);
   // 2. Cancel any specific alarm that falls inside a silent hour
   for (const alarm of alarms) {
@@ -482,7 +221,7 @@ async function updateAppViewIdleScreen() {
       // Use the same play function (modify playAlarmSound to accept a loop param if needed)
       // await playAlarmSound(betweenAlarm);
       // Store reference for cleanup
-      container._idleAudio = currentAudio;
+      container._idleAudio = getCurrentAudio();
       
       
     }
@@ -503,7 +242,7 @@ async function updateAppViewIdleScreen() {
         stopAllSounds();
         // stopAlarmSound(); already called in stopAllSounds()
         await playAlarmSound(betweenAlarm);
-        container._idleAudio = currentAudio;
+        container._idleAudio = getCurrentAudio();
       }
 
       container.innerHTML = '';  // clear again (but mute button is already gone)
@@ -559,7 +298,6 @@ async function updateAppViewIdleScreen() {
       // It also broke "beetween alarm"'s muting button in cases where the screen didn't threw an error.
       // Observed in dev-between.html while lines now deleted from window.__screenDef.js caused reading undefined error which made the mute button work as to opposite case where the lines were removed (and didn't cause an error) and the mute button didn't work - because the code below was treated as the current sound (so the one affected by mute button) even thought "previous sound" (the only one playing) was the one supposed to be muted.
       // Issue was related to container._idleAudio
-      // This block was only executed when mentioned code in window.__screenDef.js didn't throw an error.
       //
       // Ambient looping sound (unchanged)
       // if (betweenAlarm.soundPath) {
@@ -575,7 +313,7 @@ async function updateAppViewIdleScreen() {
 
 
 // ── Editor ──
-async function renderEditor() {
+async function legacyRenderEditor() {
   const alarm = getAlarmById(selectedAlarmId);
   if (!alarm) {
     editorPanelEl.innerHTML = '<p style="color:var(--text2)">Select an alarm to edit.</p>';
@@ -589,8 +327,6 @@ async function renderEditor() {
 
   // const options = screenIds.map(id => `<option value="${id}">${id}</option>`).join('');
   // const emptyOption = '<option value="">None</option>';
-
-
 
   const screenIds = await getAvailableScreenIds();
   screenIds.sort();
@@ -744,7 +480,7 @@ async function renderEditor() {
       if (filePath) {
         // Delete old sound file before copying the new one
         if (alarm.soundPath) {
-          await deleteCopiedFile(alarm.id, alarm.soundFileName);
+          await deleteCopiedFile(alarm);
           try { await deleteSoundBlob(alarm.id); } catch (e) {}
         }
 
@@ -773,12 +509,12 @@ async function renderEditor() {
   });
 
   document.getElementById('saveBtn').addEventListener('click', () => {
-    saveCurrentAlarm(alarm);
+    legacySaveCurrentAlarm(alarm);
     rescheduleAllAlarms();
   });
 
   document.getElementById('testBtn').addEventListener('click', async () => {
-    saveCurrentAlarm(alarm);
+    legacySaveCurrentAlarm(alarm);
     rescheduleAllAlarms();
     await triggerAlarm(alarm.id);
   });
@@ -787,8 +523,8 @@ async function renderEditor() {
     if (confirm('Delete this alarm?')) {
       const idx = alarms.findIndex(a => a.id === alarm.id);
       if (idx !== -1) {
-        try { deleteSoundBlob(alarm.id); } catch(e) {}
-        try { if (alarm.soundFileName) deleteCopiedFile(alarm.id, alarm.soundFileName); } catch(e) {}
+        try { deleteSoundBlob(alarm.id); } catch (e) {}
+        try { if (alarm.soundFileName) deleteCopiedFile(alarm); } catch (e) {}
         alarms.splice(idx, 1);
         saveAlarms();
         rescheduleAllAlarms();
@@ -797,7 +533,7 @@ async function renderEditor() {
           selectAlarm(alarms[0].id);
         } else {
           setSelectedAlarmId(null);
-          renderEditor();
+          legacyRenderEditor();
           updatePreview();
         }
       }
@@ -805,7 +541,7 @@ async function renderEditor() {
   });
 }
 
-function saveCurrentAlarm(alarm) {
+function legacySaveCurrentAlarm(alarm) {
   alarm.label          = document.getElementById('editLabel').value;
   alarm.triggerType    = document.getElementById('editTrigger').value;
   if (alarm.triggerType === 'specific') {
@@ -1061,7 +797,7 @@ export async function triggerAlarm(alarmId) {
   }
 
   if (soundCopyPromises[alarm.id]) await soundCopyPromises[alarm.id];
-  await ensureAlarmSoundPersistent(alarm);
+  await ensureAlarmSoundPersistent(alarm, saveAlarms);
 
   clearIdleScreen();   // <-- always remove idle overlay and stop its sound
   suppressIdleScreen = true;   // ← prevent idle screen from spawning
@@ -1103,7 +839,7 @@ function setupSoundInput() {
 
     // Delete old sound file and IndexedDB backup before saving the new one
     if (alarm.soundPath) {
-      await deleteCopiedFile(alarm.id, alarm.soundFileName);
+      await deleteCopiedFile(alarm);
       try { await deleteSoundBlob(alarm.id); } catch (e) {}
     }
 
@@ -1149,7 +885,7 @@ async function init() {
     suppressIdleScreen = true;
     setView('app');
     const pendingAlarm = getAlarmById(pending);
-    if (pendingAlarm) await ensureAlarmSoundPersistent(pendingAlarm);
+    if (pendingAlarm) await ensureAlarmSoundPersistent(pendingAlarm, saveAlarms);
     triggerAlarm(pending);
     delete window.__PENDING_ALARM_ID__;
   }
@@ -1180,7 +916,7 @@ async function init() {
       btn.classList.add('active');
       setTimeFormat24h(btn.dataset.format === '24h');
       renderAlarmList();
-      renderEditor();
+      legacyRenderEditor();
       updatePreview();
     });
   });

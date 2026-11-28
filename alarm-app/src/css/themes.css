@@ -1,0 +1,546 @@
+:root {
+  --radius: 4px;
+  --app-bg: #f5f5f3;
+  --app-surface: #ffffff;
+  --app-surface2: #eeeeeb;
+  --app-border: #181818;
+  --app-text: #171717;
+  --app-muted: #686868;
+  --app-accent: #171717;
+  --app-accent-text: #ffffff;
+  --app-danger: #a52a2a;
+}
+
+:root[data-theme="dark"] {
+  --app-bg: #0b0b0c;
+  --app-surface: #141416;
+  --app-surface2: #1d1d20;
+  --app-border: #77777d;
+  --app-text: #eeeeef;
+  --app-muted: #aaaab0;
+  --app-accent: #d8d8dc;
+  --app-accent-text: #111113;
+  --app-danger: #ff7777;
+}
+
+body {
+  background: var(--app-bg);
+  color: var(--app-text);
+  display: flex;
+  flex-direction: column;
+}
+
+#titlebar {
+  height: 38px;
+  flex: 0 0 38px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--app-surface);
+  border-bottom: 1px solid var(--app-border);
+  user-select: none;
+}
+
+.window-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 100%;
+  padding: 0 10px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.window-mark {
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--app-border);
+  background: var(--app-accent);
+}
+
+.window-controls { height: 100%; display: flex; }
+
+.window-control {
+  width: 46px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--app-text);
+  display: grid;
+  place-items: center;
+  cursor: default;
+}
+
+.window-control:hover { background: var(--app-surface2); }
+.window-control-close:hover { background: var(--app-danger); color: #fff; }
+
+.control-minimize,
+.control-maximize,
+.control-close { display: block; position: relative; }
+.control-minimize { width: 10px; height: 1px; background: currentColor; }
+.control-maximize { width: 9px; height: 9px; border: 1px solid currentColor; }
+.control-close { width: 11px; height: 11px; }
+.control-close::before,
+.control-close::after {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 0;
+  width: 1px;
+  height: 11px;
+  background: currentColor;
+  transform: rotate(45deg);
+}
+.control-close::after { transform: rotate(-45deg); }
+
+#appShell {
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  overflow: hidden;
+}
+
+#sidebar,
+#topbar,
+.panel,
+#logPanel,
+.toggle-group,
+.form-group input,
+.form-group select,
+.alarm-overlay {
+  background: var(--app-surface);
+  border-color: var(--app-border);
+}
+
+#sidebar {
+  width: 280px;
+  border-right-width: 1px;
+  border-right-style: solid;
+}
+
+.sidebar-header,
+#topbar,
+#logPanel {
+  border-color: var(--app-border);
+}
+
+.sidebar-header {
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: 0.72rem;
+}
+
+.alarm-item {
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  margin-bottom: 6px;
+}
+
+.alarm-item:hover,
+.alarm-item.selected {
+  background: var(--app-surface2);
+  border-color: var(--app-border);
+}
+
+.alarm-item .time,
+.alarm-item .meta,
+.section-title,
+.form-group label,
+.time-helper,
+.alarm-overlay .sub,
+.log-time {
+  color: var(--app-muted);
+}
+
+.badge {
+  background: var(--app-surface2);
+  border: 1px solid var(--app-border);
+  border-radius: 999px;
+  color: var(--app-text);
+}
+
+.badge.chain { background: transparent; color: var(--app-text); }
+.badge.disabled {
+  background: var(--app-surface);
+  color: var(--app-muted);
+  border-style: dashed;
+}
+
+.add-btn,
+.toggle-group button.active,
+.btn-primary {
+  background: var(--app-accent);
+  color: var(--app-accent-text);
+}
+
+.add-btn,
+.toggle-group,
+.icon-btn,
+.btn,
+.panel,
+.alarm-item,
+.form-group input,
+.form-group select,
+#previewBox,
+#logPanel,
+#logToggle,
+#logContent {
+  border-radius: var(--radius);
+}
+
+.toggle-group {
+  border: 1px solid var(--app-border);
+}
+
+.toggle-group button,
+.icon-btn,
+.btn,
+#logToggle,
+.add-btn {
+  border: 1px solid var(--app-border);
+  color: var(--app-text);
+  background: var(--app-surface);
+}
+
+.toggle-group button.active,
+.btn-primary {
+  color: var(--app-accent-text);
+  background: var(--app-accent);
+}
+
+.toggle-group button:hover,
+.icon-btn:hover,
+.btn:hover,
+#logToggle:hover,
+.add-btn:hover {
+  filter: contrast(0.85);
+}
+
+.icon-btn {
+  margin-left: 0;
+}
+
+.theme-toggle {
+  margin-left: auto;
+}
+
+#viewSwitchBtn {
+  margin-left: 0;
+}
+
+#editorView {
+  gap: 12px;
+  padding: 12px;
+}
+
+.panel {
+  border: 1px solid var(--app-border);
+  box-shadow: none;
+}
+
+#previewBox {
+  border: 1px solid var(--app-border);
+  background: var(--app-surface);
+}
+
+.form-group input,
+.form-group select {
+  border: 1px solid var(--app-border);
+  color: var(--app-text);
+  background: var(--app-surface);
+  box-shadow: none;
+}
+
+.section-title {
+  border-bottom: 1px solid var(--app-border);
+  padding-bottom: 6px;
+  letter-spacing: 0.12em;
+}
+
+.btn-test {
+  background: var(--app-surface2);
+  color: var(--app-text);
+}
+
+.btn-danger {
+  background: transparent;
+  color: var(--app-danger);
+  border-color: var(--app-danger);
+}
+
+#logPanel {
+  max-height: 180px;
+  border-top: 1px solid var(--app-border);
+}
+
+#logToggle {
+  width: 100%;
+  border-left: 0;
+  border-right: 0;
+  border-bottom: 0;
+  border-radius: 0;
+  color: var(--app-text);
+  letter-spacing: 0.04em;
+}
+
+#exportLogsBtn {
+  margin: 8px 12px 4px;
+  border: 1px solid var(--app-border);
+  background: var(--app-surface);
+  color: var(--app-text);
+  border-radius: var(--radius);
+}
+
+.log-entry {
+  border-bottom: 1px solid var(--app-border);
+  margin: 0 12px;
+  padding: 8px 0;
+}
+
+.alarm-overlay {
+  border: 1px solid var(--app-border);
+}
+
+.alarm-overlay .time {
+  letter-spacing: 0.04em;
+}
+
+.sound-indicator {
+  color: var(--app-muted);
+}
+
+/* ── Editor controls ── */
+.sound-name-display {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--app-border);
+  border-radius: var(--radius);
+  background: var(--app-surface2);
+  color: var(--app-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.btn {
+  min-height: 38px;
+  padding: 8px 14px;
+  line-height: 1;
+  box-shadow: none;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.btn-outline {
+  background: var(--app-surface);
+  color: var(--app-text);
+}
+
+.btn-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--app-border);
+}
+
+.btn-row .btn {
+  min-width: 92px;
+}
+
+.btn-primary:active,
+.btn-test:active,
+.btn-danger:active,
+.btn-outline:active {
+  filter: invert(0.04);
+}
+
+.checkbox-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+
+.checkbox-group input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--app-accent);
+}
+
+.checkbox-group label {
+  color: var(--app-text);
+  font-size: 0.78rem;
+}
+
+input::placeholder {
+  color: var(--app-muted);
+}
+
+/* ── Alarm screen controls ── */
+.dismiss-btn,
+.hold-btn,
+#test-dismiss,
+.screen-hold-circle button,
+.screen-test button {
+  min-height: 48px;
+  min-width: 180px;
+  padding: 12px 22px;
+  border: 1px solid var(--app-border) !important;
+  border-radius: var(--radius) !important;
+  background: var(--app-accent) !important;
+  color: var(--app-accent-text) !important;
+  box-shadow: none !important;
+  font-family: var(--font);
+  font-size: 0.9rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.dismiss-btn:hover,
+.hold-btn:hover,
+#test-dismiss:hover,
+.screen-hold-circle button:hover,
+.screen-test button:hover {
+  filter: contrast(0.85);
+}
+
+.dismiss-btn:active,
+.hold-btn:active,
+#test-dismiss:active,
+.screen-hold-circle button:active,
+.screen-test button:active {
+  background: var(--app-surface2) !important;
+  color: var(--app-text) !important;
+}
+
+.dismiss-btn:disabled,
+.hold-btn:disabled,
+.screen-simple.disabled .dismiss-btn {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.swipe-track {
+  border: 1px solid var(--app-border) !important;
+  background: var(--app-surface2) !important;
+  border-radius: var(--radius) !important;
+}
+
+.swipe-thumb {
+  border: 1px solid var(--app-border) !important;
+  background: var(--app-accent) !important;
+  color: var(--app-accent-text) !important;
+  border-radius: var(--radius) !important;
+}
+
+.swipe-label,
+.screen-hold,
+.screen-pattern,
+.screen-simple,
+.screen-swipe,
+.screen-between {
+  color: var(--app-text);
+}
+
+.pattern-dot {
+  border: 1px solid var(--app-border) !important;
+  background: var(--app-surface) !important;
+  border-radius: var(--radius) !important;
+  cursor: pointer;
+}
+
+.pattern-dot.tapped {
+  background: var(--app-accent) !important;
+  color: var(--app-accent-text) !important;
+}
+
+.pattern-dot.wrong {
+  border-color: var(--app-danger) !important;
+  color: var(--app-danger) !important;
+}
+
+.progress-ring circle {
+  stroke: var(--app-accent);
+}
+
+.hold-btn {
+  width: 96px;
+  height: 96px;
+  min-width: 96px;
+  min-height: 96px;
+  padding: 0;
+  border-radius: 50% !important;
+}
+
+/* ── Scrollbars ── */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--app-border) var(--app-surface);
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track {
+  background: var(--app-surface);
+  border-left: 1px solid var(--app-border);
+}
+
+*::-webkit-scrollbar-thumb {
+  min-height: 32px;
+  background: var(--app-border);
+  border: 2px solid var(--app-surface);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--app-muted);
+}
+
+*::-webkit-scrollbar-corner {
+  background: var(--app-surface);
+}
+
+.alarm-list,
+.panel,
+#logPanel {
+  scrollbar-gutter: stable;
+}
+
+.scheduled-mark {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 6px;
+  border: 1px solid var(--app-border);
+  border-radius: 999px;
+  color: var(--app-muted);
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  vertical-align: middle;
+}
+
+.alarm-overlay .icon {
+  min-height: 24px;
+  margin-bottom: 8px;
+  padding: 3px 8px;
+  border: 1px solid var(--app-border);
+  border-radius: 999px;
+  color: var(--app-muted);
+  font-size: 0.65rem !important;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}

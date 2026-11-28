@@ -12,7 +12,7 @@
         "title": "alarm-app",
         "width": 800,
         "height": 600,
-        "decorations": true
+        "decorations": false
       }
     ],
     "security": {
