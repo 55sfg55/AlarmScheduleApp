@@ -6,13 +6,15 @@ import {
   getAlarmById, getCurrentScreenId,
   setSelectedAlarmId, setCurrentPlatform, setTimeFormat24h
 } from './alarmStore.js';
-import { addLog, formatTime, exportLogs, isTimeBlocked  } from './utils.js';
+import { addLog, formatTime, exportLogs, isTimeBlocked, timeToMinutes  } from './utils.js';
 import { loadScreen, renderScreen, getAvailableScreenIds } from './screenLoader.js';
 
 const { getCurrentWindow } = window.__TAURI__.window;
 
 const win = getCurrentWindow();
 
+
+const scheduledTimes = new Map();  
 
 let activeAlarmId = null;
 let suppressIdleScreen = false;
@@ -427,12 +429,47 @@ async function updateAppViewIdleScreen() {
     if (!document.getElementById('appView').classList.contains('active')) return;
     if (container.querySelector('.alarm-overlay:not([data-idle])')) return;  // real alarm present
 
-    const betweenAlarm = alarms.find(a =>
-      a.triggerType === 'between' &&
-      a.enabled &&
-      getAlarmById(a.sourceId)?.enabled &&
-      getAlarmById(a.targetId)?.enabled
-    );
+    const now = new Date();
+    const currentMinutes = now.getHours() * 60 + now.getMinutes();
+
+      const betweenAlarm = alarms.find(a => {
+        if (a.triggerType !== 'between' || !a.enabled) return false;
+        const src = getAlarmById(a.sourceId);
+        const tgt = getAlarmById(a.targetId);
+        if (!src?.enabled || !tgt?.enabled) return false;
+
+        let srcTime, tgtTime;
+        // Get the effective time for source and target (specific or after-event)
+        if ( src?.triggerType === "specific" ) {
+          srcTime = src.time;
+        }
+        else {
+          srcTime = scheduledTimes.get(src.id);
+        }
+        if ( tgt?.triggerType === "specific" ) {
+          tgtTime = tgt.time;
+        }
+        else {
+          tgtTime = scheduledTimes.get(tgt.id);
+        }
+
+        if (!srcTime || !tgtTime) return false;   // no known time → can't decide
+
+        const srcMins = timeToMinutes(srcTime);
+        const tgtMins = timeToMinutes(tgtTime)-1;
+        console.log(`[between] Checking ${a.label}: src=${srcTime} (${srcMins}) tgt=${tgtTime} (${tgtMins}) now=${currentMinutes}`);
+        
+        if (srcMins <= tgtMins) {
+          // Normal same-day interval
+          return currentMinutes >= srcMins && currentMinutes <= tgtMins;
+        } else {
+          // Overnight interval (crosses midnight)
+          return currentMinutes >= srcMins || currentMinutes <= tgtMins;
+        }
+      });
+
+      if (!betweenAlarm) return;  // no valid idle screen right now
+
 
     if (!betweenAlarm) return;  // no valid idle screen
 
@@ -958,6 +995,8 @@ function handleChained(sourceId) {
     const mm = String(targetTime.getMinutes()).padStart(2, '0');
     const timeStr = `${hh}:${mm}`;
 
+    scheduledTimes.set(target.id, timeStr);
+
     addLog(`Chained "${target.label}" scheduled at ${timeStr}`);
 
     window.__TAURI__.core.invoke('schedule_alarm', {
@@ -1046,6 +1085,8 @@ export async function triggerAlarm(alarmId) {
   await win.setAlwaysOnTop(true);
   await win.setAlwaysOnTop(false);
   await showAlarmScreen(alarm, container);
+
+  scheduledTimes.delete(alarmId);
 
   // suppressIdleScreen = false;  // ← re‑allow idle screen later
 }

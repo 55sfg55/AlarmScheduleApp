@@ -64,3 +64,8 @@ export function isTimeBlocked(timeStr) {
   }
   return false;
 }
+
+export function timeToMinutes(timeStr) {
+  const [h, m] = timeStr.split(':').map(Number);
+  return h * 60 + m;
+}
